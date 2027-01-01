@@ -1,7 +1,18 @@
 import { createClient, User } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://nkzccgjsfioizogxyuxl.supabase.co';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5remNjZ2pzZmlvaXpvZ3h5dXhsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU5MzY1NTAsImV4cCI6MjEwMTUxMjU1MH0.2JuACW9DfwZ_Bh9-i4b_hWekaqL2w5xo88BFWo6AO5A';
+// No hardcoded fallback: a misconfigured deploy must fail loudly instead
+// of silently talking to the production project. Both supported hosts
+// (Vercel and Cloudflare Pages, see README) require these env vars.
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error(
+    'Missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY. ' +
+      'Copy .env.example to .env locally, or set both variables in the ' +
+      'hosting dashboard (Vercel / Cloudflare Pages) and redeploy.'
+  );
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {

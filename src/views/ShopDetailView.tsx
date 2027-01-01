@@ -15,12 +15,8 @@ import {
   Save,
   Loader2,
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 import type {
   Shop,
-  Sale,
-  Product,
-  CustomerDebt,
   PilotTouchpoint,
   TouchpointDay,
   EngagementTier,
@@ -40,11 +36,16 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
   onRefreshShop,
 }) => {
   const [shop, setShop] = useState<Shop | null>(null);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [sales, setSales] = useState<Sale[]>([]);
-  const [debts, setDebts] = useState<CustomerDebt[]>([]);
+  // Only counts/totals are displayed, so only minimal columns are fetched.
+  const [productCount, setProductCount] = useState(0);
+  const [salesCount, setSalesCount] = useState(0);
+  const [totalSalesVolume, setTotalSalesVolume] = useState(0);
+  const [debtCount, setDebtCount] = useState(0);
+  const [totalDebtVolume, setTotalDebtVolume] = useState(0);
   const [touchpoints, setTouchpoints] = useState<PilotTouchpoint[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadWarnings, setLoadWarnings] = useState<string[]>([]);
 
   // Touchpoint Drawer Form state
   const [showTouchpointDrawer, setShowTouchpointDrawer] = useState(false);
@@ -67,57 +68,96 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
 
   const fetchShopData = async () => {
     setLoading(true);
+    setLoadError(null);
+    const warnings: string[] = [];
     try {
-      const { data: shopData } = await supabase
-        .from('shops')
-        .select('*')
-        .eq('id', shopId)
-        .single();
+      // All five queries in parallel, minimal named columns, exact counts
+      // so Max-rows truncation is visible instead of silently wrong.
+      const [shopRes, prodRes, saleRes, debtRes, touchRes] = await Promise.all([
+        supabase
+          .from('shops')
+          .select(
+            'id, owner_id, name, category, city, address, phone, currency, timezone, ' +
+              'catalog_slug, catalog_status, plan_tier, subscription_status, is_pilot, ' +
+              'pilot_cohort, persona_type, pilot_started_at, plan_expires_at, ' +
+              'engagement_tier_override, would_they_pay, churn_or_no_reason, churn_notes, ' +
+              'created_at, updated_at'
+          )
+          .eq('id', shopId)
+          .single(),
+        supabase
+          .from('products')
+          .select('id', { count: 'exact', head: true })
+          .eq('shop_id', shopId),
+        supabase
+          .from('sales')
+          .select('total', { count: 'exact' })
+          .eq('shop_id', shopId),
+        supabase
+          .from('customer_ledger')
+          .select('debit', { count: 'exact' })
+          .eq('shop_id', shopId),
+        supabase
+          .from('pilot_touchpoints')
+          .select(
+            'id, shop_id, admin_user_id, touchpoint_day, usage_signals, confusion_point, ' +
+              'feature_request, sentiment_score, would_they_pay_signal, tier_set, created_at',
+            { count: 'exact' }
+          )
+          .eq('shop_id', shopId)
+          .order('created_at', { ascending: false }),
+      ]);
 
-      if (shopData) {
-        setShop(shopData);
-        if (shopData.churn_or_no_reason) setChurnReason(shopData.churn_or_no_reason);
-        if (shopData.churn_notes) setChurnNotes(shopData.churn_notes);
-        if (shopData.plan_tier === 'pro' && !shopData.is_pilot) setConversionOutcome('pro');
-        else if (shopData.plan_tier === 'starter' && !shopData.is_pilot) setConversionOutcome('starter');
+      if (shopRes.error || !shopRes.data) {
+        setLoadError(
+          `Failed to load shop: ${shopRes.error?.message || 'shop not found'}`
+        );
+        return;
       }
+      const shopData = shopRes.data as unknown as Shop;
+      setShop(shopData);
+      if (shopData.churn_or_no_reason) setChurnReason(shopData.churn_or_no_reason);
+      if (shopData.churn_notes) setChurnNotes(shopData.churn_notes);
+      if (shopData.plan_tier === 'pro' && !shopData.is_pilot) setConversionOutcome('pro');
+      else if (shopData.plan_tier === 'starter' && !shopData.is_pilot) setConversionOutcome('starter');
 
-      const { data: prodData } = await supabase
-        .from('products')
-        .select('*')
-        .eq('shop_id', shopId)
-        .order('created_at', { ascending: false });
-      if (prodData) setProducts(prodData);
-
-      const { data: saleData } = await supabase
-        .from('sales')
-        .select('*')
-        .eq('shop_id', shopId)
-        .order('created_at', { ascending: false });
-      if (saleData) setSales(saleData);
-
-      const { data: debtData } = await supabase
-        .from('customer_ledger')
-        .select('*, customers(name)')
-        .eq('shop_id', shopId)
-        .order('created_at', { ascending: false });
-      if (debtData) {
-        setDebts(
-          debtData.map((d: any) => ({
-            ...d,
-            customer_name: d.customers?.name || 'Customer',
-          }))
+      const secondaryError = prodRes.error || saleRes.error || debtRes.error || touchRes.error;
+      if (secondaryError) {
+        warnings.push(`Some shop data failed to load: ${secondaryError.message}`);
+      }
+      setProductCount(prodRes.count ?? 0);
+      setSalesCount(saleRes.count ?? saleRes.data?.length ?? 0);
+      setTotalSalesVolume(
+        (saleRes.data || []).reduce((sum, r) => sum + Number(r.total || 0), 0)
+      );
+      if (saleRes.count !== null && saleRes.count > (saleRes.data?.length || 0)) {
+        warnings.push(
+          `sales: received ${saleRes.data?.length || 0} of ${saleRes.count} rows — ` +
+            'sales total below is truncated (Supabase Max rows cap).'
         );
       }
-
-      const { data: touchData } = await supabase
-        .from('pilot_touchpoints')
-        .select('*')
-        .eq('shop_id', shopId)
-        .order('created_at', { ascending: false });
-      if (touchData) setTouchpoints(touchData);
+      setDebtCount(debtRes.count ?? debtRes.data?.length ?? 0);
+      setTotalDebtVolume(
+        (debtRes.data || []).reduce((sum, r) => sum + Number(r.debit || 0), 0)
+      );
+      if (debtRes.count !== null && debtRes.count > (debtRes.data?.length || 0)) {
+        warnings.push(
+          `customer_ledger: received ${debtRes.data?.length || 0} of ${debtRes.count} rows — ` +
+            'debt total below is truncated (Supabase Max rows cap).'
+        );
+      }
+      setTouchpoints((touchRes.data || []) as unknown as PilotTouchpoint[]);
+      if (touchRes.count !== null && touchRes.count > (touchRes.data?.length || 0)) {
+        warnings.push(
+          `pilot_touchpoints: received ${touchRes.data?.length || 0} of ${touchRes.count} rows (truncated).`
+        );
+      }
+      setLoadWarnings(warnings);
     } catch (err) {
       console.error('Error fetching shop data:', err);
+      setLoadError(
+        `Failed to load shop: ${err instanceof Error ? err.message : String(err)}`
+      );
     } finally {
       setLoading(false);
     }
@@ -127,12 +167,28 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
     fetchShopData();
   }, [shopId]);
 
-  if (loading || !shop) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="text-center space-y-3">
           <Loader2 className="w-8 h-8 animate-spin text-[#006838] mx-auto" />
           <p className="text-xs font-black uppercase text-[#5A6470]">Loading shop counter telemetry...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!shop) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="text-center space-y-3 max-w-md">
+          <p className="text-sm font-bold text-[#991B1B]">{loadError || 'Shop not found.'}</p>
+          <button
+            onClick={onBack}
+            className="px-4 py-2 bg-[#14181D] text-white text-xs font-black uppercase tracking-wider"
+          >
+            Back to shops
+          </button>
         </div>
       </div>
     );
@@ -149,20 +205,20 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
     {
       id: 'products',
       title: '≥ 3 Real Products Added in DB',
-      description: `Current: ${products.length} product${products.length === 1 ? '' : 's'} recorded`,
-      isComplete: products.length >= 3,
+      description: `Current: ${productCount} product${productCount === 1 ? '' : 's'} recorded`,
+      isComplete: productCount >= 3,
     },
     {
       id: 'sale',
       title: '≥ 1 Real Sale Recorded in DB',
-      description: `Current: ${sales.length} sale${sales.length === 1 ? '' : 's'} completed`,
-      isComplete: sales.length >= 1,
+      description: `Current: ${salesCount} sale${salesCount === 1 ? '' : 's'} completed`,
+      isComplete: salesCount >= 1,
     },
     {
       id: 'debt',
       title: '≥ 1 Customer Debt Entry Added',
-      description: `Current: ${debts.length} ledger entry recorded`,
-      isComplete: debts.length >= 1,
+      description: `Current: ${debtCount} ledger entry recorded`,
+      isComplete: debtCount >= 1,
     },
     {
       id: 'catalog',
@@ -181,8 +237,11 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
   const completedCount = checklist.filter((c) => c.isComplete).length;
   const completionPercentage = Math.round((completedCount / checklist.length) * 100);
 
-  const handleChecklistCelebration = () => {
+  const handleChecklistCelebration = async () => {
     if (completionPercentage === 100) {
+      // Loaded on click only; confetti does not belong in any bundle chunk
+      // that loads before the user asks for it.
+      const { default: confetti } = await import('canvas-confetti');
       confetti({
         particleCount: 80,
         spread: 60,
@@ -190,9 +249,6 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
       });
     }
   };
-
-  const totalSalesVolume = sales.reduce((sum, s) => sum + Number(s.total || 0), 0);
-  const totalDebtVolume = debts.reduce((sum, d) => sum + Number(d.debit || 0), 0);
 
   // Messaging templates
   const merchantName = shop.name.split(' ')[0] || 'ባልደረባ';
@@ -335,6 +391,15 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
+      {loadWarnings.length > 0 && (
+        <div className="px-4 py-3 bg-[#FFFBEB] border border-[#D97706] rounded-[4px] text-sm text-[#92400E] space-y-1">
+          {loadWarnings.map((w) => (
+            <p key={w}>
+              <span className="font-bold">Warning:</span> {w}
+            </p>
+          ))}
+        </div>
+      )}
       {/* Top Header Bar (Bauhaus) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-3 border-[#14181D] pb-4">
         <div className="flex items-center space-x-3">
@@ -532,7 +597,7 @@ export const ShopDetailView: React.FC<ShopDetailViewProps> = ({
           </div>
           <p className="text-sm font-black text-[#14181D] leading-relaxed">
             "Over the past month you recorded{' '}
-            <span className="text-[#006838]">{sales.length} sales ({formatETB(totalSalesVolume)})</span> and
+            <span className="text-[#006838]">{salesCount} sales ({formatETB(totalSalesVolume)})</span> and
             tracked <span className="text-[#14181D] underline">{formatETB(totalDebtVolume)}</span> in customer debt
             through Mebacha."
           </p>

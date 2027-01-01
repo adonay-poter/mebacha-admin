@@ -6,7 +6,6 @@ import {
   Check,
   Users,
   FileText,
-  X,
 } from 'lucide-react';
 import { PilotIssue, IssueSeverity, IssueStatus, Shop } from '../types';
 import { formatDate } from '../lib/engagement';

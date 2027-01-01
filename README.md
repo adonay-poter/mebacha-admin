@@ -63,3 +63,28 @@ Internal administration, merchant fleet management, pilot scorecard tracking, te
 4. Add environment variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
 5. Deploy! (`public/_redirects` handles SPA routing).
 6. *(Optional)* Add **Cloudflare Access** under Zero Trust to require email PIN or Google login before loading the portal.
+
+---
+
+## Data loading & the aggregation RPC
+
+The portal does **not** download the raw `sales` / `products` /
+`customer_ledger` tables. Aggregates (GMV, per-shop totals, engagement
+inputs, pilot scorecard flags) come from the `admin_portal_overview`
+Postgres RPC, whose migration lives in the main Mebacha repo
+(`Mebacha2.0`, `supabase/migrations/20270101130000_admin_portal_overview.sql`).
+The RPC is admin-only server-side (`app_metadata` role `admin`/`super_admin`,
+or the existing `is_admin(auth.uid())` check).
+
+If the RPC is not deployed yet, the portal automatically falls back to the
+legacy raw-table download and shows a warning banner; if a table exceeds
+the Supabase Max rows cap, the banner says the totals are truncated.
+Deploy order is therefore flexible, but applying the migration first is
+cleanest.
+
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are **required** — there
+is no hardcoded fallback, and the app fails fast with a clear error if
+either is missing. Set both in the Vercel / Cloudflare Pages dashboard
+before deploying.
+
+Run the aggregate-semantics tests with `npm test`.
