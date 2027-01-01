@@ -2,34 +2,24 @@ import React, { useState, useMemo } from 'react';
 import {
   Activity,
   CalendarRange,
-  TrendingUp,
   CreditCard,
-  Users,
   Store,
-  ArrowRight,
-  BarChart2,
-  PieChart,
-  ShoppingBag,
   Layers,
-  Sparkles,
-  ArrowUpRight,
   Filter,
 } from 'lucide-react';
-import { Shop, Sale, Product } from '../types';
-import { formatETB, formatDate } from '../lib/engagement';
+import { Shop, PortalOverview } from '../types';
+import { formatETB } from '../lib/engagement';
 
 interface AnalyticsViewProps {
   shops: Shop[];
-  sales: Sale[];
-  products: Product[];
+  overview: PortalOverview;
   onSelectShop: (shopId: string) => void;
   onNavigateToShops: () => void;
 }
 
 export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   shops,
-  sales,
-  products,
+  overview,
   onSelectShop,
   onNavigateToShops,
 }) => {
@@ -37,19 +27,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [hoveredPoint, setHoveredPoint] = useState<{ label: string; value: string; count: number } | null>(null);
   const [timeFilter, setTimeFilter] = useState<'all' | '30d' | '7d'>('all');
 
-  const now = Date.now();
+  // Fixed at mount: recomputing `now` every render invalidated every memo
+  // below (chart hover re-aggregated all sales).
+  const [now] = useState(() => Date.now());
   const d7 = now - 7 * 24 * 60 * 60 * 1000;
   const d30 = now - 30 * 24 * 60 * 60 * 1000;
-
-  // Filter both sales AND shops by the active time window
-  const activeSales = useMemo(() => {
-    return sales.filter((s) => {
-      const t = new Date(s.created_at).getTime();
-      if (timeFilter === '7d') return t >= d7;
-      if (timeFilter === '30d') return t >= d30;
-      return true;
-    });
-  }, [sales, timeFilter, d7, d30]);
 
   const activeShops = useMemo(() => {
     return shops.filter((s) => {
@@ -60,146 +42,108 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     });
   }, [shops, timeFilter, d7, d30]);
 
-  // Aggregate KPI highlights for the selected timeframe
-  const periodGMV = useMemo(() => activeSales.reduce((acc, s) => acc + Number(s.total || 0), 0), [activeSales]);
-  const periodSalesCount = activeSales.length;
+  // KPI highlights from server-side aggregates (identical semantics to
+  // the original raw-sales computation; see src/lib/overview.ts).
+  const activeWindow =
+    timeFilter === '7d' ? overview.sales.last7d : timeFilter === '30d' ? overview.sales.last30d : overview.sales.all;
+  const periodGMV = activeWindow.revenue;
+  const periodSalesCount = activeWindow.count;
   const periodNewMerchants = activeShops.length;
   const periodAvgTicket = periodSalesCount > 0 ? Math.round(periodGMV / periodSalesCount) : 0;
 
-  // Time-Series Graph Generation: Adapts based on timeFilter
-  // 7d: Daily breakdown (7 bars)
-  // 30d: 5-day / weekly breakdown (5-6 bars)
-  // all: Weekly breakdown across lifetime
+  // Time-series: 7d = daily bins, 30d = four 7-day bins, all = weekly bins.
+  // Sales figures come from the overview aggregates; new-user counts are
+  // derived from the (small) shops list.
   const timeSeriesData = useMemo(() => {
     if (timeFilter === '7d') {
-      // 7 Daily bins
       const daysMap: { [key: string]: { label: string; newUsers: number; revenue: number; salesCount: number; timestamp: number } } = {};
-      
-      // Initialize past 7 days chronologically
       for (let i = 6; i >= 0; i--) {
         const dayDate = new Date(now - i * 24 * 60 * 60 * 1000);
         const key = dayDate.toISOString().split('T')[0];
         const label = dayDate.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
         daysMap[key] = { label, newUsers: 0, revenue: 0, salesCount: 0, timestamp: dayDate.getTime() };
       }
-
       activeShops.forEach((s) => {
         const key = new Date(s.created_at).toISOString().split('T')[0];
-        if (daysMap[key]) {
-          daysMap[key].newUsers += 1;
+        if (daysMap[key]) daysMap[key].newUsers += 1;
+      });
+      overview.dailySales7d.forEach((d) => {
+        if (daysMap[d.day]) {
+          daysMap[d.day].revenue += d.revenue;
+          daysMap[d.day].salesCount += d.salesCount;
         }
       });
-
-      activeSales.forEach((s) => {
-        const key = new Date(s.created_at).toISOString().split('T')[0];
-        if (daysMap[key]) {
-          daysMap[key].revenue += Number(s.total || 0);
-          daysMap[key].salesCount += 1;
-        }
-      });
-
       return Object.values(daysMap);
     }
 
     if (timeFilter === '30d') {
-      // Group by 4 distinct 7-day intervals
-      const intervalMap: { [key: string]: { label: string; newUsers: number; revenue: number; salesCount: number; timestamp: number } } = {};
-      
-      for (let i = 3; i >= 0; i--) {
-        const intervalEnd = new Date(now - i * 7 * 24 * 60 * 60 * 1000);
-        const intervalStart = new Date(now - (i + 1) * 7 * 24 * 60 * 60 * 1000);
-        const key = `week-${i}`;
-        const label = `${intervalStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${intervalEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-        intervalMap[key] = { label, newUsers: 0, revenue: 0, salesCount: 0, timestamp: intervalStart.getTime() };
-      }
-
+      const bins = overview.intervals30d.map((bin) => {
+        const intervalStart = new Date(bin.start);
+        const intervalEnd = new Date(bin.end);
+        return {
+          label: `${intervalStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${intervalEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
+          newUsers: 0,
+          revenue: bin.revenue,
+          salesCount: bin.salesCount,
+          timestamp: intervalStart.getTime(),
+          start: intervalStart.getTime(),
+          end: intervalEnd.getTime(),
+        };
+      });
       activeShops.forEach((s) => {
         const t = new Date(s.created_at).getTime();
-        for (let i = 3; i >= 0; i--) {
-          const end = now - i * 7 * 24 * 60 * 60 * 1000;
-          const start = now - (i + 1) * 7 * 24 * 60 * 60 * 1000;
-          if (t >= start && t <= end) {
-            intervalMap[`week-${i}`].newUsers += 1;
-            break;
-          }
-        }
+        const bin = bins.find((b) => t >= b.start && t <= b.end);
+        if (bin) bin.newUsers += 1;
       });
-
-      activeSales.forEach((s) => {
-        const t = new Date(s.created_at).getTime();
-        for (let i = 3; i >= 0; i--) {
-          const end = now - i * 7 * 24 * 60 * 60 * 1000;
-          const start = now - (i + 1) * 7 * 24 * 60 * 60 * 1000;
-          if (t >= start && t <= end) {
-            intervalMap[`week-${i}`].revenue += Number(s.total || 0);
-            intervalMap[`week-${i}`].salesCount += 1;
-            break;
-          }
-        }
-      });
-
-      return Object.values(intervalMap);
+      return bins;
     }
 
-    // "All Time": Full weekly progression
+    // "All Time": weekly progression (UTC weeks starting Sunday)
     const weeks: { [key: string]: { label: string; newUsers: number; revenue: number; salesCount: number; timestamp: number } } = {};
-    
+    const weekKey = (d: Date) => {
+      const start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - d.getUTCDay()));
+      return { key: start.toISOString().split('T')[0], start };
+    };
     shops.forEach((s) => {
-      const d = new Date(s.created_at);
-      const weekStart = new Date(d);
-      weekStart.setDate(d.getDate() - d.getDay());
-      const key = weekStart.toISOString().split('T')[0];
-      const label = `${weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-
+      const { key, start } = weekKey(new Date(s.created_at));
       if (!weeks[key]) {
-        weeks[key] = { label, newUsers: 0, revenue: 0, salesCount: 0, timestamp: weekStart.getTime() };
+        weeks[key] = {
+          label: start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+          newUsers: 0,
+          revenue: 0,
+          salesCount: 0,
+          timestamp: start.getTime(),
+        };
       }
       weeks[key].newUsers += 1;
     });
-
-    sales.forEach((s) => {
-      const d = new Date(s.created_at);
-      const weekStart = new Date(d);
-      weekStart.setDate(d.getDate() - d.getDay());
-      const key = weekStart.toISOString().split('T')[0];
-      const label = `${weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-
+    overview.dailySales.forEach((d) => {
+      const { key, start } = weekKey(new Date(`${d.day}T00:00:00Z`));
       if (!weeks[key]) {
-        weeks[key] = { label, newUsers: 0, revenue: 0, salesCount: 0, timestamp: weekStart.getTime() };
+        weeks[key] = {
+          label: start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+          newUsers: 0,
+          revenue: 0,
+          salesCount: 0,
+          timestamp: start.getTime(),
+        };
       }
-      weeks[key].revenue += Number(s.total || 0);
-      weeks[key].salesCount += 1;
+      weeks[key].revenue += d.revenue;
+      weeks[key].salesCount += d.salesCount;
     });
-
     return Object.values(weeks).sort((a, b) => a.timestamp - b.timestamp);
-  }, [timeFilter, activeShops, activeSales, shops, sales, now]);
+  }, [timeFilter, activeShops, shops, overview, now]);
 
-  // Payment Breakdown for active timeframe
   const paymentBreakdown = useMemo(() => {
-    let cashCount = 0;
-    let cashVolume = 0;
-    let telebirrCount = 0;
-    let telebirrVolume = 0;
-
-    activeSales.forEach((s) => {
-      const isTelebirr = s.payment_method?.toUpperCase().includes('TELEBIRR') || s.payment_method?.toUpperCase().includes('MOBILE');
-      const val = Number(s.total || 0);
-      if (isTelebirr) {
-        telebirrCount++;
-        telebirrVolume += val;
-      } else {
-        cashCount++;
-        cashVolume += val;
-      }
-    });
-
+    const p =
+      timeFilter === '7d' ? overview.payment.last7d : timeFilter === '30d' ? overview.payment.last30d : overview.payment.all;
+    const total = p.cashCount + p.telebirrCount;
     return {
-      cash: { count: cashCount, volume: cashVolume, pct: activeSales.length ? Math.round((cashCount / activeSales.length) * 100) : 0 },
-      telebirr: { count: telebirrCount, volume: telebirrVolume, pct: activeSales.length ? Math.round((telebirrCount / activeSales.length) * 100) : 0 },
+      cash: { count: p.cashCount, volume: p.cashVolume, pct: total ? Math.round((p.cashCount / total) * 100) : 0 },
+      telebirr: { count: p.telebirrCount, volume: p.telebirrVolume, pct: total ? Math.round((p.telebirrCount / total) * 100) : 0 },
     };
-  }, [activeSales]);
+  }, [overview, timeFilter]);
 
-  // Subscription Cohort Mix for active timeframe
   const planBreakdown = useMemo(() => {
     const targetShops = timeFilter === 'all' ? shops : activeShops;
     const counts = { free: 0, starter: 0, pro_pilot: 0, pro_paid: 0 };
@@ -216,7 +160,6 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     return { counts, total: targetShops.length };
   }, [shops, activeShops, timeFilter]);
 
-  // City Cluster Density for active timeframe
   const cityBreakdown = useMemo(() => {
     const targetShops = timeFilter === 'all' ? shops : activeShops;
     const counts: Record<string, number> = {};
@@ -467,7 +410,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <CreditCard className="w-4 h-4 text-[#006838]" />
               <span>Settlement Mix ({timeFilter})</span>
             </h3>
-            <span className="text-[10px] font-mono text-[#5A6470]">{activeSales.length} Total</span>
+            <span className="text-[10px] font-mono text-[#5A6470]">{periodSalesCount} Total</span>
           </div>
 
           <div className="space-y-3">

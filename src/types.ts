@@ -49,6 +49,10 @@ export interface Shop {
   has_catalog?: boolean;
   computed_tier?: EngagementTier;
   has_open_blocker?: boolean;
+  // Pilot scorecard flags from PortalOverview aggregates
+  activated_48h?: boolean;
+  habit_days_first_7d?: number;
+  sustained_22_to_30?: boolean;
 }
 
 export interface SubscriptionAuditLog {
@@ -129,4 +133,74 @@ export interface CustomerDebt {
   due_date?: string;
   note?: string;
   created_at: string;
+}
+
+// ---- Portal overview aggregates (Phase 2 RPC: admin_portal_overview) ----
+// Produced server-side by the RPC, or client-side by the fallback builder in
+// src/lib/overview.ts when the RPC is not deployed yet. Both paths must
+// produce exactly this shape with identical semantics.
+
+export interface WindowTotals {
+  count: number;
+  revenue: number;
+}
+
+export interface PaymentWindow {
+  cashCount: number;
+  cashVolume: number;
+  telebirrCount: number;
+  telebirrVolume: number;
+}
+
+export interface DailySales {
+  /** UTC calendar day, YYYY-MM-DD */
+  day: string;
+  revenue: number;
+  salesCount: number;
+}
+
+export interface SalesInterval {
+  start: string;
+  end: string;
+  revenue: number;
+  salesCount: number;
+}
+
+export interface ShopAggregate {
+  shopId: string;
+  /** Products with status !== 'archived' */
+  productCount: number;
+  /** Sales with status !== 'cancelled' */
+  saleCount: number;
+  /** Sum of total over non-cancelled sales */
+  totalRevenue: number;
+  /** All customer_ledger rows for the shop */
+  debtCount: number;
+  /** Sum of debit over all ledger rows (legacy semantics, preserved) */
+  totalDebt: number;
+  /** Distinct UTC days with a non-cancelled sale in the last 7 days */
+  distinctSaleDays7d: number;
+  lastSaleAt: string | null;
+  /** Pilot scorecard: any sale (any status) within 48h of pilot start */
+  activated48h: boolean;
+  /** Pilot scorecard: distinct UTC sale days (any status) in first 7 days */
+  habitDaysFirst7d: number;
+  /** Pilot scorecard: any sale (any status) on days 22-30 after pilot start */
+  sustained22To30: boolean;
+}
+
+export interface PortalOverview {
+  generatedAt: string;
+  /** Sales totals across ALL statuses (legacy Home/Analytics semantics) */
+  sales: { all: WindowTotals; last7d: WindowTotals; last30d: WindowTotals };
+  products: { total: number; active: number; stock: number; valuation: number };
+  payment: { all: PaymentWindow; last7d: PaymentWindow; last30d: PaymentWindow };
+  /** All-time daily sales (UTC days, all statuses) */
+  dailySales: DailySales[];
+  /** Daily sales for sales at/after now-7d, grouped by UTC day */
+  dailySales7d: DailySales[];
+  /** Four 7-day bins covering the last 28 days, oldest first */
+  intervals30d: SalesInterval[];
+  recentSales: Sale[];
+  perShop: ShopAggregate[];
 }

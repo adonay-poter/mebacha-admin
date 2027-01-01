@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { ShieldAlert, ArrowRight, Lock, Mail, Loader2, Database } from 'lucide-react';
-import mebachaLogo from '../assets/mebacha-1000.png';
+const mebachaLogo = '/mebacha-1000.png';
 
 interface LoginProps {
   onSuccess: () => void;

@@ -11,7 +11,7 @@ import {
   BarChart3,
 } from 'lucide-react';
 import type { User } from '@supabase/supabase-js';
-import mebachaLogo from '../assets/mebacha-1000.png';
+const mebachaLogo = '/mebacha-1000.png';
 
 interface LayoutProps {
   currentView: 'home' | 'analytics' | 'dashboard' | 'shops' | 'shop-detail' | 'triage';

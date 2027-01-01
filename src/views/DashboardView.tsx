@@ -12,12 +12,11 @@ import {
   Activity,
   ArrowUpRight,
 } from 'lucide-react';
-import type { Shop, Sale, PilotTouchpoint, PilotIssue } from '../types';
+import type { Shop, PilotTouchpoint, PilotIssue } from '../types';
 import { getDaysRemaining } from '../lib/engagement';
 
 interface DashboardViewProps {
   shops: Shop[];
-  sales: Sale[];
   touchpoints: PilotTouchpoint[];
   issues: PilotIssue[];
   totalUserCount: number;
@@ -28,7 +27,6 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   shops,
-  sales,
   touchpoints,
   issues,
   totalUserCount,
@@ -56,28 +54,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const staffOwners = pilotShops.filter((s) => s.persona_type === 'staff_1_to_4');
   const socialSellers = pilotShops.filter((s) => s.persona_type === 'social_seller');
 
-  // Success Scorecard Calculations
-  const activatedShops = pilotShops.filter((s) => {
-    const start = new Date(s.pilot_started_at || s.created_at).getTime();
-    const shopSales = sales.filter((sale) => sale.shop_id === s.id);
-    return shopSales.some((sale) => {
-      const saleTime = new Date(sale.created_at).getTime();
-      const diffHours = (saleTime - start) / (1000 * 60 * 60);
-      return diffHours >= 0 && diffHours <= 48;
-    });
-  });
+  // Success Scorecard Calculations. Per-shop flags are computed
+  // server-side by admin_portal_overview (or the fallback builder) with
+  // the same semantics as the original raw-sales scans.
+  const activatedShops = pilotShops.filter((s) => s.activated_48h);
   const activationPct = pilotShops.length ? Math.round((activatedShops.length / pilotShops.length) * 100) : 0;
 
-  const habitShops = pilotShops.filter((s) => {
-    const start = new Date(s.pilot_started_at || s.created_at).getTime();
-    const day7 = start + 7 * 24 * 60 * 60 * 1000;
-    const shopSales = sales.filter((sale) => {
-      const t = new Date(sale.created_at).getTime();
-      return sale.shop_id === s.id && t >= start && t <= day7;
-    });
-    const days = new Set(shopSales.map((sale) => new Date(sale.created_at).toISOString().split('T')[0]));
-    return days.size >= 5;
-  });
+  const habitShops = pilotShops.filter((s) => (s.habit_days_first_7d || 0) >= 5);
   const earlyHabitPct = pilotShops.length ? Math.round((habitShops.length / pilotShops.length) * 100) : 0;
 
   const depthShops = pilotShops.filter((s) => {
@@ -90,16 +73,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   });
   const featureDepthPct = pilotShops.length ? Math.round((depthShops.length / pilotShops.length) * 100) : 0;
 
-  const sustainedShops = pilotShops.filter((s) => {
-    const start = new Date(s.pilot_started_at || s.created_at).getTime();
-    const day22 = start + 22 * 24 * 60 * 60 * 1000;
-    const day30 = start + 30 * 24 * 60 * 60 * 1000;
-    const w4Sales = sales.filter((sale) => {
-      const t = new Date(sale.created_at).getTime();
-      return sale.shop_id === s.id && t >= day22 && t <= day30;
-    });
-    return w4Sales.length > 0;
-  });
+  const sustainedShops = pilotShops.filter((s) => s.sustained_22_to_30);
   const sustainedUsePct = pilotShops.length ? Math.round((sustainedShops.length / pilotShops.length) * 100) : 0;
 
   const conversionIntentShops = pilotShops.filter(

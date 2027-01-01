@@ -6,23 +6,17 @@ import {
   ShoppingBag,
   TrendingUp,
   CreditCard,
-  UserCheck,
-  Calendar,
-  Layers,
-  ArrowUpRight,
-  Clock,
   Sparkles,
   BarChart3,
   BadgeDollarSign,
   ArrowRight,
 } from 'lucide-react';
-import { Shop, Sale, Product } from '../types';
+import { Shop, PortalOverview } from '../types';
 import { formatETB, formatDate } from '../lib/engagement';
 
 interface HomeOverviewProps {
   shops: Shop[];
-  sales: Sale[];
-  products: Product[];
+  overview: PortalOverview;
   onNavigateToShops: () => void;
   onNavigateToPilot: () => void;
   onNavigateToAnalytics: () => void;
@@ -31,8 +25,7 @@ interface HomeOverviewProps {
 
 export const HomeOverviewView: React.FC<HomeOverviewProps> = ({
   shops,
-  sales,
-  products,
+  overview,
   onNavigateToShops,
   onNavigateToPilot,
   onNavigateToAnalytics,
@@ -40,47 +33,34 @@ export const HomeOverviewView: React.FC<HomeOverviewProps> = ({
 }) => {
   const [timeRange, setTimeRange] = useState<'all' | '30d' | '7d'>('all');
 
-  const now = Date.now();
+  const [now] = useState(() => Date.now());
   const d7 = now - 7 * 24 * 60 * 60 * 1000;
   const d30 = now - 30 * 24 * 60 * 60 * 1000;
 
-  // Filter sales & new registrations by selected window
-  const activeSales = sales.filter((s) => {
-    if (timeRange === '7d') return new Date(s.created_at).getTime() >= d7;
-    if (timeRange === '30d') return new Date(s.created_at).getTime() >= d30;
-    return true;
-  });
-
-  const totalGMV = activeSales.reduce((acc, s) => acc + Number(s.total || 0), 0);
-  const totalSalesCount = activeSales.length;
+  // Sales/product totals come from server-side aggregates (or the
+  // identical-semantics fallback builder); no raw tables in the browser.
+  const activeWindow =
+    timeRange === '7d' ? overview.sales.last7d : timeRange === '30d' ? overview.sales.last30d : overview.sales.all;
+  const totalGMV = activeWindow.revenue;
+  const totalSalesCount = activeWindow.count;
   const averageOrderValue = totalSalesCount > 0 ? Math.round(totalGMV / totalSalesCount) : 0;
 
-  // Users & merchants growth
   const totalMerchantUsers = shops.length;
   const newMerchants7d = shops.filter((s) => new Date(s.created_at).getTime() >= d7).length;
   const newMerchants30d = shops.filter((s) => new Date(s.created_at).getTime() >= d30).length;
 
-  // Products telemetry
-  const totalProductsCount = products.length;
-  const activeProducts = products.filter((p) => p.status !== 'archived').length;
-  const totalInventoryStock = products.reduce((acc, p) => acc + Number(p.quantity || 0), 0);
-  const totalInventoryValuation = products.reduce(
-    (acc, p) => acc + Number(p.selling_price || 0) * Number(p.quantity || 1),
-    0
-  );
+  const totalProductsCount = overview.products.total;
+  const activeProducts = overview.products.active;
+  const totalInventoryStock = overview.products.stock;
+  const totalInventoryValuation = overview.products.valuation;
 
-  // Customer debt total across all shops
   const totalDebtAcrossShops = shops.reduce((acc, s) => acc + Number(s.total_debt || 0), 0);
 
-  // Top Performing Stores by Volume
   const topShops = [...shops]
     .sort((a, b) => (b.total_revenue || 0) - (a.total_revenue || 0))
     .slice(0, 5);
 
-  // Recent Real Transactions
-  const recentSales = [...sales]
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 6);
+  const recentSales = overview.recentSales;
 
   return (
     <div className="space-y-6">
@@ -340,7 +320,7 @@ export const HomeOverviewView: React.FC<HomeOverviewProps> = ({
               </h2>
             </div>
             <span className="text-[10px] font-mono text-[#5A6470] uppercase">
-              {sales.length} Lifetime
+              {overview.sales.all.count} Lifetime
             </span>
           </div>
 

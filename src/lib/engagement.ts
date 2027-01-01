@@ -1,4 +1,69 @@
-import { Shop, EngagementTier, Sale } from '../types';
+import { Shop, EngagementTier, Sale, ShopAggregate } from '../types';
+
+export interface EngagementInputs {
+  /** Distinct UTC days with a non-cancelled sale in the last 7 days */
+  distinctSaleDays7d: number;
+  /** Most recent non-cancelled sale timestamp, or null if none */
+  lastSaleAt: string | null;
+  /** Whether the shop has any non-cancelled sale at all */
+  hasSales: boolean;
+}
+
+/**
+ * Engagement tier from pre-computed aggregates (RPC or fallback builder).
+ * Logic is identical to the original raw-sales version.
+ */
+export function computeEngagementTierFromAggregates(
+  shop: Shop,
+  inputs: EngagementInputs,
+  hasBlocker: boolean = false,
+  now: Date = new Date()
+): EngagementTier {
+  if (shop.engagement_tier_override) {
+    return shop.engagement_tier_override;
+  }
+  if (hasBlocker) {
+    return 'red';
+  }
+
+  const pilotStart = shop.pilot_started_at ? new Date(shop.pilot_started_at) : new Date(shop.created_at);
+  const daysSinceStart = Math.max(0, Math.floor((now.getTime() - pilotStart.getTime()) / (1000 * 60 * 60 * 24)));
+
+  if (daysSinceStart >= 3 && !inputs.hasSales) {
+    return 'red';
+  }
+
+  let featuresCount = 0;
+  if ((shop.product_count || 0) > 0) featuresCount++;
+  if ((shop.sale_count || 0) > 0) featuresCount++;
+  if ((shop.debt_count || 0) > 0) featuresCount++;
+  if (shop.catalog_status === 'active' || shop.has_catalog) featuresCount++;
+
+  if (inputs.hasSales && inputs.lastSaleAt) {
+    const daysSinceLatest = Math.floor((now.getTime() - new Date(inputs.lastSaleAt).getTime()) / (1000 * 60 * 60 * 24));
+    if (daysSinceLatest >= 5) {
+      return 'red';
+    }
+  }
+
+  if (inputs.distinctSaleDays7d >= 4 && featuresCount >= 3) {
+    return 'green';
+  }
+
+  if (inputs.distinctSaleDays7d < 3 || daysSinceStart <= 7) {
+    return 'yellow';
+  }
+
+  return 'yellow';
+}
+
+export function engagementInputsFromAggregate(agg: ShopAggregate | undefined): EngagementInputs {
+  return {
+    distinctSaleDays7d: agg?.distinctSaleDays7d ?? 0,
+    lastSaleAt: agg?.lastSaleAt ?? null,
+    hasSales: (agg?.saleCount ?? 0) > 0,
+  };
+}
 
 export function computeEngagementTier(
   shop: Shop,

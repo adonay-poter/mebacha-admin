@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Search,
   Sparkles,
@@ -6,7 +6,6 @@ import {
   ShieldCheck,
   CreditCard,
   History,
-  X,
   Loader2,
   Store,
   Plus,
@@ -57,8 +56,8 @@ export const ShopsView: React.FC<ShopsViewProps> = ({
   const [customNote, setCustomNote] = useState('');
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
-  // Filter shops
-  const filteredShops = shops.filter((shop) => {
+  // Filter shops (memoized: search keystrokes re-render this view)
+  const filteredShops = useMemo(() => shops.filter((shop) => {
     const matchesSearch =
       shop.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (shop.phone && shop.phone.includes(searchTerm)) ||
@@ -82,7 +81,7 @@ export const ShopsView: React.FC<ShopsViewProps> = ({
       matchesTier &&
       matchesPersona
     );
-  });
+  }), [shops, searchTerm, planFilter, statusFilter, tierFilter, personaFilter]);
 
   const handleRegisterShop = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,8 +90,12 @@ export const ShopsView: React.FC<ShopsViewProps> = ({
     setRegError(null);
 
     try {
-      const { data: authData } = await supabase.auth.getUser();
-      const ownerId = authData?.user?.id || '0405b865-85a4-40d7-b372-17d8fecdb11a';
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      const ownerId = authData?.user?.id;
+      if (authError || !ownerId) {
+        // Never attribute a merchant to a hardcoded fallback owner.
+        throw new Error('Could not determine the signed-in admin user. Please sign in again.');
+      }
 
       const isPilot = regPlan === 'pilot_pro';
       const planTier: PlanTier = isPilot ? 'pro' : regPlan;
@@ -139,9 +142,10 @@ export const ShopsView: React.FC<ShopsViewProps> = ({
     try {
       const { data, error } = await supabase
         .from('subscription_audit_logs')
-        .select('*')
+        .select('id, shop_id, admin_user_id, previous_plan, new_plan, previous_status, new_status, expires_at, reason, created_at')
         .eq('shop_id', shop.id)
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(50);
 
       if (!error && data) {
         setAuditLogs(data);
@@ -190,9 +194,10 @@ export const ShopsView: React.FC<ShopsViewProps> = ({
         await onRefreshShops();
         const { data: updatedLogs } = await supabase
           .from('subscription_audit_logs')
-          .select('*')
+          .select('id, shop_id, admin_user_id, previous_plan, new_plan, previous_status, new_status, expires_at, reason, created_at')
           .eq('shop_id', managingShop.id)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(50);
         if (updatedLogs) setAuditLogs(updatedLogs);
       }
     } catch (err: any) {
